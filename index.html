@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Laser Puzzle - Sistema de Punts</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: #1e272e;
+            color: #d2dae2;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        .header {
+            background-color: #0fbcf9;
+            color: #1e272e;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: bold;
+            font-size: 18px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+            z-index: 10;
+        }
+        .stats { display: flex; gap: 30px; }
+        .stat-box { background: rgba(0,0,0,0.1); padding: 5px 15px; border-radius: 20px; }
+        
+        .toolbar {
+            background-color: #485460;
+            padding: 15px 20px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            z-index: 9;
+        }
+        button {
+            background-color: #0fbcf9;
+            color: #1e272e;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        button:hover { background-color: #00a8ff; transform: translateY(-2px); }
+        button:disabled { background-color: #808e9b; cursor: not-allowed; transform: none; }
+        button.danger { background-color: #ff3f34; color: white; }
+        button.danger:hover { background-color: #ff5e57; }
+        
+        .inventory-status { margin-left: auto; color: #ffd32a; font-weight: bold; }
+
+        .canvas-container {
+            flex-grow: 1;
+            position: relative;
+            background-color: #111;
+        }
+        canvas { display: block; width: 100%; height: 100%; }
+        
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(30, 39, 46, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            display: none;
+        }
+        .score-panel {
+            background: #2d3436;
+            padding: 40px;
+            border-radius: 15px;
+            text-align: center;
+            border: 2px solid #0fbcf9;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            min-width: 400px;
+        }
+        .score-total { 
+            font-size: 56px; 
+            color: #ffd32a; 
+            font-weight: bold;
+            margin: 20px 0;
+            text-shadow: 0 0 20px rgba(255, 211, 42, 0.4);
+        }
+        .score-breakdown {
+            text-align: left;
+            background: rgba(0,0,0,0.3);
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+            font-size: 16px;
+            line-height: 1.8;
+        }
+        .highlight { color: #0fbcf9; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div id="level-title">Nivell 1</div>
+        <div class="stats">
+            <div class="stat-box">Temps: <span id="time-display">0.0</span>s</div>
+            <div class="stat-box">Eines: <span id="tools-display">0</span>/<span id="tools-max">3</span></div>
+            <div class="stat-box" style="background: #ffd32a; color: #111;">Òptim: <span id="tools-par">2</span></div>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <span>INVENTARI:</span>
+        <button id="btnAddMirror" onclick="spawnItem('mirror')">+ Afegir Espill</button>
+        <button id="btnAddLens" disabled title="Es desenvoluparà en la propera versió">+ Afegir Lent</button>
+        
+        <button id="btnDelete" class="danger" style="display: none; margin-left: 20px;" onclick="deleteSelected()">🗑️ Llevar objecte</button>
+        <div class="inventory-status" id="inv-status">Pots afegir objectes</div>
+    </div>
+
+    <div class="canvas-container">
+        <canvas id="canvas"></canvas>
+        
+        <div id="overlay">
+            <div class="score-panel">
+                <h1 style="color: #0fbcf9; margin-top: 0; font-size: 32px;">NIVELL SUPERAT</h1>
+                <div class="score-total" id="final-score">0</div>
+                
+                <div class="score-breakdown">
+                    <div>Temps invertit: <span id="res-time" class="highlight">0</span>s (Límit base: <span id="res-partime">0</span>s)</div>
+                    <div>Punts per velocitat: <span id="pts-time" class="highlight">0</span></div>
+                    <hr style="border-color: #485460; margin: 10px 0;">
+                    <div>Eines utilitzades: <span id="res-items" class="highlight">0</span> (Òptim: <span id="res-paritems">0</span>)</div>
+                    <div>Punts per eficiència: <span id="pts-items" class="highlight">0</span></div>
+                </div>
+
+                <button onclick="nextLevel()" style="font-size: 18px; padding: 15px 30px; width: 100%;">Següent Nivell ➔</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('overlay');
+        const btnDelete = document.getElementById('btnDelete');
+        const btnAddMirror = document.getElementById('btnAddMirror');
+        
+        let width, height;
+        let currentLevel = 0;
+        let isPlaying = false;
+        
+        // Sistema de Temps i Punts
+        let startTime = 0;
+        let elapsedTime = 0;
+        let timerInterval;
+
+        let source = null;
+        let target = null;
+        let walls = [];
+        let placedItems = [];
+        let maxItemsAllowed = 0;
+        let dragging = null;
+        let selectedItem = null;
+
+        // Disseny de Nivells amb els òptims ajustats
+        const levels = [
+            { // 1. Més enllà del mur (Requereix 2 espills)
+                maxItems: 4,
+                parItems: 2, // Òptim ajustat a 2
+                parTime: 12,
+                setup: (w, h) => {
+                    source = { x: w*0.1, y: h*0.5, angle: 0 };
+                    target = { x: w*0.9, y: h*0.5, r: 25 };
+                    walls = [ {x1: w*0.5, y1: h*0.2, x2: w*0.5, y2: h*0.8} ]; // Mur gran central
+                }
+            },
+            { // 2. El passadís doble
+                maxItems: 5,
+                parItems: 3, // Òptim ajustat a 3
+                parTime: 18,
+                setup: (w, h) => {
+                    source = { x: w*0.1, y: h*0.2, angle: 0 };
+                    target = { x: w*0.9, y: h*0.8, r: 25 };
+                    walls = [
+                        {x1: w*0.3, y1: 0, x2: w*0.3, y2: h*0.6},
+                        {x1: w*0.6, y1: h*0.4, x2: w*0.6, y2: h}
+                    ];
+                }
+            },
+            { // 3. La Muralla en L (Redissenyat per augmentar dificultat)
+                maxItems: 6,
+                parItems: 3, // Nou òptim necessari per superar la 'L'
+                parTime: 25,
+                setup: (w, h) => {
+                    source = { x: w*0.1, y: h*0.8, angle: -Math.PI/4 };
+                    target = { x: w*0.9, y: h*0.8, r: 20 };
+                    walls = [
+                        {x1: w*0.4, y1: h*0.4, x2: w*0.4, y2: h},     // Mur vertical
+                        {x1: w*0.4, y1: h*0.4, x2: w*0.7, y2: h*0.4}  // Mur horitzontal
+                    ];
+                }
+            },
+            { // 4. Finestra estreta
+                maxItems: 4,
+                parItems: 2, // Òptim ajustat a 2
+                parTime: 20,
+                setup: (w, h) => {
+                    source = { x: w*0.1, y: h*0.1, angle: Math.PI/4 };
+                    target = { x: w*0.9, y: h*0.9, r: 15 };
+                    walls = [
+                        {x1: w*0.5, y1: 0, x2: w*0.5, y2: h*0.4},
+                        {x1: w*0.5, y1: h*0.5, x2: w*0.5, y2: h}
+                    ];
+                }
+            },
+            { // 5. El Laberint Z
+                maxItems: 4,
+                parItems: 1, // Òptim ajustat a 1
+                parTime: 15,
+                setup: (w, h) => {
+                    source = { x: w*0.1, y: h*0.1, angle: 0 };
+                    target = { x: w*0.1, y: h*0.9, r: 25 };
+                    walls = [
+                        {x1: w*0.3, y1: h*0.3, x2: w*0.9, y2: h*0.3},
+                        {x1: w*0.1, y1: h*0.7, x2: w*0.7, y2: h*0.7}
+                    ];
+                }
+            }
+        ];
+
+        function init() {
+            window.addEventListener('resize', resizeCanvas);
+            resizeCanvas();
+            setupEvents();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resizeCanvas() {
+            width = canvas.parentElement.clientWidth;
+            height = canvas.parentElement.clientHeight;
+            canvas.width = width;
+            canvas.height = height;
+            loadLevel(currentLevel);
+        }
+
+        function loadLevel(index) {
+            if (index >= levels.length) {
+                alert("Has completat tots els nivells disponibles!");
+                return;
+            }
+            
+            const lvl = levels[index];
+            placedItems = [];
+            selectedItem = null;
+            maxItemsAllowed = lvl.maxItems;
+            
+            lvl.setup(width, height);
+            
+            document.getElementById('level-title').innerText = `Nivell ${index + 1}`;
+            document.getElementById('tools-max').innerText = maxItemsAllowed;
+            document.getElementById('tools-par').innerText = lvl.parItems;
+            
+            overlay.style.display = 'none';
+            isPlaying = true;
+            startTime = Date.now();
+            clearInterval(timerInterval);
+            timerInterval = setInterval(updateTime, 100);
+            
+            updateUI();
+        }
+
+        function updateTime() {
+            if (!isPlaying) return;
+            elapsedTime = (Date.now() - startTime) / 1000;
+            document.getElementById('time-display').innerText = elapsedTime.toFixed(1);
+        }
+
+        function updateUI() {
+            const count = placedItems.length;
+            document.getElementById('tools-display').innerText = count;
+            
+            if (count >= maxItemsAllowed) {
+                btnAddMirror.disabled = true;
+                document.getElementById('inv-status').innerText = "Inventari Esgotat!";
+                document.getElementById('inv-status').style.color = "#ff3f34";
+            } else {
+                btnAddMirror.disabled = false;
+                document.getElementById('inv-status').innerText = `Pots afegir ${maxItemsAllowed - count} objecte(s) més`;
+                document.getElementById('inv-status').style.color = "#ffd32a";
+            }
+            
+            btnDelete.style.display = selectedItem ? 'block' : 'none';
+        }
+
+        function spawnItem(type) {
+            if (placedItems.length >= maxItemsAllowed) return;
+            
+            if (type === 'mirror') {
+                const m = { 
+                    type: 'mirror',
+                    x1: width/2 - 40, y1: height/2 - 40, 
+                    x2: width/2 + 40, y2: height/2 + 40 
+                };
+                placedItems.push(m);
+                selectedItem = m;
+            }
+            updateUI();
+        }
+
+        function deleteSelected() {
+            if (!selectedItem) return;
+            placedItems = placedItems.filter(i => i !== selectedItem);
+            selectedItem = null;
+            updateUI();
+        }
+
+        function levelComplete() {
+            isPlaying = false;
+            clearInterval(timerInterval);
+            
+            const lvl = levels[currentLevel];
+            const itemsUsed = placedItems.length || 1; // Evitar divisió per 0 si resol sense eines
+            const timeUsed = Math.max(elapsedTime, 0.5); // Limitar a 0.5s mínim per evitar puntuacions infinites
+            
+            // Càlcul de punts (Proporcionalitat Inversa)
+            // 1. Punts per Temps: (Temps Límit / Temps Usat) * 1000
+            let pointsTime = Math.round((lvl.parTime / timeUsed) * 1000);
+            
+            // 2. Punts per Eines: (Òptim Eines / Eines Usades) * 1000
+            let pointsItems = Math.round((lvl.parItems / itemsUsed) * 1000);
+            
+            const totalScore = pointsTime + pointsItems;
+
+            // Actualitzar la interfície de resultats
+            document.getElementById('final-score').innerText = totalScore.toLocaleString();
+            
+            document.getElementById('res-time').innerText = elapsedTime.toFixed(1);
+            document.getElementById('res-partime').innerText = lvl.parTime;
+            document.getElementById('pts-time').innerText = pointsTime.toLocaleString();
+            
+            document.getElementById('res-items').innerText = placedItems.length;
+            document.getElementById('res-paritems').innerText = lvl.parItems;
+            document.getElementById('pts-items').innerText = pointsItems.toLocaleString();
+                 
+            overlay.style.display = 'flex';
+        }
+
+        function nextLevel() {
+            currentLevel++;
+            loadLevel(currentLevel);
+        }
+
+        // --- Motor de Render i Físiques ---
+
+        function drawHandle(x, y, color, isSelected) {
+            ctx.beginPath();
+            ctx.arc(x, y, isSelected ? 8 : 6, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            if(isSelected) {
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, width, height);
+            let targetHit = false;
+
+            // 1. Diana
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, target.r, 0, Math.PI * 2);
+            ctx.fillStyle = !isPlaying ? "#0fbcf9" : "rgba(15, 188, 249, 0.2)";
+            ctx.fill();
+            ctx.strokeStyle = "#0fbcf9";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.beginPath(); ctx.arc(target.x, target.y, target.r * 0.3, 0, Math.PI * 2); ctx.fill();
+
+            // 2. Murs (Fixos)
+            for (let w of walls) {
+                ctx.beginPath();
+                ctx.moveTo(w.x1, w.y1); ctx.lineTo(w.x2, w.y2);
+                ctx.strokeStyle = "#2f3640";
+                ctx.lineWidth = 15;
+                ctx.lineCap = "square";
+                ctx.stroke();
+            }
+
+            // 3. Objectes col·locats (Inventari)
+            for (let item of placedItems) {
+                const isSelected = (item === selectedItem);
+                
+                if (item.type === 'mirror') {
+                    ctx.beginPath();
+                    ctx.moveTo(item.x1, item.y1); ctx.lineTo(item.x2, item.y2);
+                    ctx.strokeStyle = isSelected ? "#00a8ff" : "#0fbcf9";
+                    ctx.lineWidth = 6;
+                    ctx.lineCap = "round";
+                    if(isSelected) { ctx.shadowColor = "#0fbcf9"; ctx.shadowBlur = 10; }
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+
+                    drawHandle(item.x1, item.y1, "#d2dae2", isSelected);
+                    drawHandle(item.x2, item.y2, "#d2dae2", isSelected);
+                }
+            }
+
+            // 4. Font Fixa
+            ctx.beginPath();
+            ctx.arc(source.x, source.y, 12, 0, Math.PI * 2);
+            ctx.fillStyle = "#ff3f34";
+            ctx.fill();
+            ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+
+            // 5. Traçat del raig
+            ctx.strokeStyle = "rgba(255, 192, 72, 0.8)";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(source.x, source.y);
+            
+            if (isPlaying && traceRay(source.x, source.y, Math.cos(source.angle), Math.sin(source.angle), 0, null)) {
+                targetHit = true;
+            }
+            ctx.stroke();
+
+            // Comprovar victòria
+            if (targetHit && isPlaying) {
+                levelComplete();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function traceRay(x, y, dx, dy, bounces, ignoreObj) {
+            if (bounces > 20) return false;
+
+            let minT = Infinity;
+            let hitPoint = null;
+            let hitObj = null;
+
+            const obstacles = [
+                ...placedItems,
+                ...walls.map(w => ({...w, type: 'wall'}))
+            ];
+
+            for (let obj of obstacles) {
+                if (obj === ignoreObj) continue;
+
+                const Vx = obj.x2 - obj.x1;
+                const Vy = obj.y2 - obj.y1;
+                const det = Vx * dy - Vy * dx;
+
+                if (Math.abs(det) < 0.0001) continue;
+
+                const diffX = x - obj.x1;
+                const diffY = y - obj.y1;
+                
+                const u = (diffX * dy - diffY * dx) / det;
+                const t = (diffX * Vy - diffY * Vx) / det;
+
+                if (u >= 0 && u <= 1 && t > 0.001 && t < minT) {
+                    minT = t;
+                    hitPoint = { x: x + t * dx, y: y + t * dy };
+                    hitObj = obj;
+                }
+            }
+
+            let endX = hitPoint ? hitPoint.x : x + dx * 2000;
+            let endY = hitPoint ? hitPoint.y : y + dy * 2000;
+
+            let success = false;
+            if (distToSegment(target.x, target.y, x, y, endX, endY) <= target.r) {
+                success = true;
+            }
+
+            ctx.lineTo(endX, endY);
+
+            if (hitPoint && hitObj.type === 'mirror') {
+                const Vx = hitObj.x2 - hitObj.x1;
+                const Vy = hitObj.y2 - hitObj.y1;
+                const len = Math.hypot(Vx, Vy);
+                
+                let Nx = -Vy / len;
+                let Ny = Vx / len;
+                if (dx * Nx + dy * Ny > 0) { Nx = -Nx; Ny = -Ny; }
+
+                const dot = dx * Nx + dy * Ny;
+                const rx = dx - 2 * dot * Nx;
+                const ry = dy - 2 * dot * Ny;
+
+                if (traceRay(hitPoint.x, hitPoint.y, rx, ry, bounces + 1, hitObj)) {
+                    success = true;
+                }
+            }
+
+            return success;
+        }
+
+        // --- Interactivitat ---
+        function distToSegment(px, py, x1, y1, x2, y2) {
+            const l2 = (x2 - x1)**2 + (y2 - y1)**2;
+            if (l2 === 0) return Math.hypot(px - x1, py - y1);
+            let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+        }
+
+        function setupEvents() {
+            canvas.addEventListener('mousedown', (e) => {
+                if(!isPlaying) return;
+                const rect = canvas.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                const HIT = 15;
+                
+                selectedItem = null; 
+
+                for (let item of placedItems) {
+                    if (item.type === 'mirror') {
+                        if (Math.hypot(mx - item.x1, my - item.y1) < HIT) { dragging = { type: 'p1', obj: item }; selectedItem = item; break; }
+                        if (Math.hypot(mx - item.x2, my - item.y2) < HIT) { dragging = { type: 'p2', obj: item }; selectedItem = item; break; }
+                        if (distToSegment(mx, my, item.x1, item.y1, item.x2, item.y2) < HIT) {
+                            dragging = { type: 'center', obj: item, ox1: mx - item.x1, oy1: my - item.y1, ox2: mx - item.x2, oy2: my - item.y2 };
+                            selectedItem = item;
+                            break;
+                        }
+                    }
+                }
+                updateUI();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!dragging || !isPlaying) return;
+                const rect = canvas.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+
+                if (dragging.type === 'p1') { dragging.obj.x1 = mx; dragging.obj.y1 = my; } 
+                else if (dragging.type === 'p2') { dragging.obj.x2 = mx; dragging.obj.y2 = my; } 
+                else if (dragging.type === 'center') {
+                    dragging.obj.x1 = mx - dragging.ox1; dragging.obj.y1 = my - dragging.oy1;
+                    dragging.obj.x2 = mx - dragging.ox2; dragging.obj.y2 = my - dragging.oy2;
+                }
+            });
+
+            window.addEventListener('mouseup', () => { dragging = null; });
+        }
+
+        init();
+    </script>
+</body>
+</html>
